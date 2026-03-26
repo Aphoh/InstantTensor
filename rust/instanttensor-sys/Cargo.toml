@@ -1,0 +1,8 @@
+[package]
+name = "instanttensor-sys"
+version = "0.1.0"
+edition = "2021"
+description = "Raw FFI bindings to the InstantTensor C API"
+license = "Apache-2.0"
+
+[build-dependencies]

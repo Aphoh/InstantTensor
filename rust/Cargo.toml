@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "instanttensor-sys",
+    "instanttensor",
+]
+resolver = "2"

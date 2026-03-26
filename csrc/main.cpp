@@ -1,15 +1,19 @@
+#ifdef INSTANTTENSOR_PYTHON_BINDINGS
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#endif
 
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/mman.h>
-#include <sys/vfs.h> 
+#include <sys/stat.h>
+#include <sys/vfs.h>
 #include <linux/magic.h>
 #include <libaio.h>
 
 #include <iostream>
 #include <cstdlib>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <string>
@@ -20,7 +24,9 @@
 
 #include <instant_tensor/queue.hpp>
 #include <instant_tensor/async_executor.hpp>
+#ifdef INSTANTTENSOR_PYTHON_BINDINGS
 #include <instant_tensor/dlpack_utils.hpp>
+#endif
 #include <instant_tensor/dl_loader/cuda_loader.hpp>
 #include <instant_tensor/dl_loader/cufile_loader.hpp>
 #include <instant_tensor/dl_loader/nccl_loader.hpp>
@@ -32,7 +38,9 @@ using namespace instanttensor::nccl_loader;
 #define MAX_PREFETCH_CHUNKS 1024
 const size_t PAGE_SIZE = sysconf(_SC_PAGESIZE);// typically 4096
 
+#ifdef INSTANTTENSOR_PYTHON_BINDINGS
 namespace py = pybind11;
+#endif
 
 using std::string;
 using std::vector;
@@ -1288,18 +1296,21 @@ public:
         this->loader_handle_to_queue.erase(loader_handle);
     }
 
-    py::object get_dl_tensor(int loader_handle, int tensor_index, size_t size) {
+    void* get_tensor_ptr(int loader_handle, int tensor_index, size_t size) {
         int req_id = this->call(loader_handle, GET_TENSOR_PTR, std::make_any<GetTensorArgs>(tensor_index));
         std::any data_ptr_any = this->get_result(loader_handle, req_id);
-        void *data_ptr = std::any_cast<void*>(data_ptr_any);
-        // at::Tensor
-        // auto ret = at::from_blob(data_ptr, shape, at::TensorOptions().dtype(dtype).device(at::Device(at::DeviceType::CUDA, static_cast<at::DeviceIndex>(this->device_idx)))); // target_device can be inferred
+        return std::any_cast<void*>(data_ptr_any);
+    }
+
+#ifdef INSTANTTENSOR_PYTHON_BINDINGS
+    py::object get_dl_tensor(int loader_handle, int tensor_index, size_t size) {
+        void *data_ptr = this->get_tensor_ptr(loader_handle, tensor_index, size);
         vector<int64_t> shape = {(int64_t)size};
         string dtype = "int8";
         auto ret = pack_dlpack((uint64_t)data_ptr, shape, dtype, this->device_idx);
-
         return ret;
     }
+#endif
 };
 
 
@@ -1336,14 +1347,23 @@ void close(int loader_handle) {
     manager->close(loader_handle);
 }
 
+void* get_tensor_ptr(int loader_handle, int tensor_index, size_t size) {
+    if(!manager) {
+        print_and_throw(std::runtime_error("Internal error: manager is not initialized"));
+    }
+    return manager->get_tensor_ptr(loader_handle, tensor_index, size);
+}
+
+#ifdef INSTANTTENSOR_PYTHON_BINDINGS
 py::object get_dl_tensor(int loader_handle, int tensor_index, size_t size) {
     if(!manager) {
         print_and_throw(std::runtime_error("Internal error: manager is not initialized"));
     }
     return manager->get_dl_tensor(loader_handle, tensor_index, size);
 }
+#endif
 
-// Clean global cuda-related objects before python exit and cudaDeviceReset() is called 
+// Clean global cuda-related objects before python exit and cudaDeviceReset() is called
 // to avoid cuda error when the program exits. This is registered by atexit.register() in safe_open_impl.py.
 void cleanup() {
     instanttensor::cufile_context_initializer.reset();
@@ -1351,9 +1371,10 @@ void cleanup() {
     instanttensor::munmaper.reset();
 }
 
-}
+} // namespace instanttensor
 
 
+#ifdef INSTANTTENSOR_PYTHON_BINDINGS
 PYBIND11_MODULE(_C, m) {
     m.doc() = "InstantTensor C++ extension module";
 
@@ -1371,11 +1392,11 @@ PYBIND11_MODULE(_C, m) {
           pybind11::arg("num_threads"),
           pybind11::arg("io_depth"),
           pybind11::arg("tensor_offsets"));
-    
+
     m.def("close", &instanttensor::close,
           "Close the loader handle and cleanup resources",
           pybind11::arg("loader_handle"));
-    
+
     m.def("get_dl_tensor", &instanttensor::get_dl_tensor,
           "Get a tensor by index from the opened file",
           pybind11::arg("loader_handle"),
@@ -1389,3 +1410,4 @@ PYBIND11_MODULE(_C, m) {
     m.def("cleanup", &instanttensor::cleanup,
           "Clean up global cuda-related objects before python exit and cudaDeviceReset() is called");
 }
+#endif
